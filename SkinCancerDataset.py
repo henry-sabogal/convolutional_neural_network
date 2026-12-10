@@ -1,9 +1,7 @@
 
 from pathlib import Path
 
-import numpy as np
 import pandas as pd
-import tensorflow as tf
 
 from sklearn.model_selection import train_test_split
 
@@ -19,8 +17,6 @@ class SkinCancerDataset:
         self,
         metadata_path,
         image_dirs,
-        image_size=(224, 224),
-        batch_size=32,
         test_size=0.15,
         validation_size=0.15,
         random_state=42
@@ -28,8 +24,6 @@ class SkinCancerDataset:
         self.metadata_path = Path(metadata_path)
         self.image_dirs = [Path(d) for d in image_dirs]
 
-        self.image_size = image_size
-        self.batch_size = batch_size
         self.test_size = test_size
         self.validation_size = validation_size
         self.random_state = random_state
@@ -210,148 +204,7 @@ class SkinCancerDataset:
         self._validate_lesion_separation()
 
     # ----------------------------------
-    # 5. Architecture preprocessing
-    # ----------------------------------
-
-    @staticmethod
-    def preprocess_resnet50(image):
-
-        return tf.keras.applications.resnet50.preprocess_input(
-            image
-        )
-
-    @staticmethod
-    def preprocess_densenet121(image):
-
-        return tf.keras.applications.densenet.preprocess_input(
-            image
-        )
-
-    @staticmethod
-    def preprocess_efficientnetb0(image):
-
-        # EfficientNetB0 with include_preprocessing=True
-        # expects pixel values in [0, 255].
-        return image
-
-    @staticmethod
-    def preprocess_mobilenetv3(image):
-
-        # MobileNetV3 with include_preprocessing=True
-        # expects pixel values in [0, 255].
-        return image
-
-    # ----------------------------------
-    # 6. Load and preprocess image
-    # ----------------------------------
-
-    def _load_image(self, image_path, label, architecture):
-
-        image = tf.io.read_file(image_path)
-
-        image = tf.io.decode_jpeg(
-            image,
-            channels=3
-        )
-
-        image = tf.image.resize(
-            image,
-            self.image_size
-        )
-
-        image = tf.cast(image, tf.float32)
-
-        preprocessors = {
-            "resnet50": self.preprocess_resnet50,
-            "densenet121": self.preprocess_densenet121,
-            "efficientnetb0": self.preprocess_efficientnetb0,
-            "mobilenetv3": self.preprocess_mobilenetv3
-        }
-
-        if architecture not in preprocessors:
-            raise ValueError(
-                f"Unsupported architecture: {architecture}"
-            )
-
-        image = preprocessors[architecture](image)
-
-        return image, label
-
-    # ----------------------------------
-    # 7. Create TensorFlow datasets
-    # ----------------------------------
-
-    def _create_tf_dataset(
-        self,
-        dataframe,
-        architecture,
-        training=False
-    ):
-
-        labels = pd.Categorical(
-            dataframe["dx"],
-            categories=self.CLASSES
-        ).codes
-
-        paths = dataframe["image_path"].values
-
-        dataset = tf.data.Dataset.from_tensor_slices(
-            (paths, labels.astype(np.int32))
-        )
-
-        if training:
-            dataset = dataset.shuffle(
-                buffer_size=len(dataframe),
-                seed=self.random_state,
-                reshuffle_each_iteration=True
-            )
-
-        dataset = dataset.map(
-            lambda path, label: self._load_image(
-                path, label, architecture
-            ),
-            num_parallel_calls=tf.data.AUTOTUNE
-        )
-
-        dataset = dataset.batch(self.batch_size)
-
-        dataset = dataset.prefetch(
-            tf.data.AUTOTUNE
-        )
-
-        return dataset
-
-    # ----------------------------------
-    # 8. Public method
-    # ----------------------------------
-
-    def get_datasets(self, architecture):
-
-        if self.train_df is None:
-            raise RuntimeError(
-                "Call split_dataset() before get_datasets()."
-            )
-
-        train_ds = self._create_tf_dataset(
-            self.train_df,
-            architecture,
-            training=True
-        )
-
-        validation_ds = self._create_tf_dataset(
-            self.validation_df,
-            architecture
-        )
-
-        test_ds = self._create_tf_dataset(
-            self.test_df,
-            architecture
-        )
-
-        return train_ds, validation_ds, test_ds
-
-    # ----------------------------------
-    # 9. Split summary
+    # 5. Split summary
     # ----------------------------------
 
     def get_split_summary(self):
