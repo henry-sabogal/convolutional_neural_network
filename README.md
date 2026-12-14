@@ -18,7 +18,8 @@ The data preparation stage is complete. No model has been trained yet.
 - [x] Splits saved as CSV for reproducible experiments
 - [x] Image pipeline with per-architecture preprocessing and reproducible augmentation
 - [x] Search for exact duplicate images
-- [ ] Search for near-duplicate images across different lesions
+- [x] Search for near-duplicate images across different lesions, with manual review
+- [x] Splits corrected so that confirmed duplicates do not cross sets
 - [ ] Training of ResNet50, DenseNet121, EfficientNetB0 and MobileNetV3
 - [ ] Evaluation and comparison of the models
 
@@ -34,10 +35,14 @@ lesions. Some lesions have several images (up to 6).
 | `bkl` | Benign keratosis-like lesions | 761 | 174 | 164 | 1,099 |
 | `df` | Dermatofibroma | 80 | 14 | 21 | 115 |
 | `mel` | Melanoma | 787 | 167 | 159 | 1,113 |
-| `nv` | Melanocytic nevi | 4,699 | 1,005 | 1,001 | 6,705 |
+| `nv` | Melanocytic nevi | 4,699 | 1,004 | 1,002 | 6,705 |
 | `vasc` | Vascular lesions | 94 | 23 | 25 | 142 |
-| | **Images** | **7,018** | **1,507** | **1,490** | **10,015** |
-| | **Lesions** | **5,228** | **1,121** | **1,121** | **7,470** |
+| | **Images** | **7,018** | **1,506** | **1,491** | **10,015** |
+| | **Lesions (`lesion_id`)** | **5,228** | **1,120** | **1,122** | **7,470** |
+| | **Lesion groups** | **5,224** | **1,118** | **1,121** | **7,463** |
+
+A lesion group is a lesion, or several `lesion_id`s confirmed as the same lesion
+(see near duplicates below). The split unit is the group.
 
 ### Findings
 
@@ -48,18 +53,32 @@ lesions. Some lesions have several images (up to 6).
   same lesion and the same set, so there is no leakage:
   `ISIC_0024366` / `ISIC_0029861` (train) and
   `ISIC_0024777` / `ISIC_0029938` (validation).
-- **Near duplicates:** not checked yet. Splitting by `lesion_id` does not rule out
-  similar images registered under different lesions.
+- **Near duplicates:** splitting by `lesion_id` does not rule out the same lesion
+  registered under different `lesion_id`s. The search compares EfficientNetB0
+  embeddings (ImageNet, central 80% crop, mean-centered) by cosine similarity. With
+  a threshold of 0.9 it returned 115 pairs from different lesions, all reviewed by
+  eye: **7 are the same lesion** (all with the same diagnosis), and **2 crossed
+  sets**:
+  `ISIC_0033374` (train) / `ISIC_0033417` (validation) and
+  `ISIC_0024879` (train) / `ISIC_0030906` (test).
+  They were fixed by moving `ISIC_0033417` to train and `ISIC_0024879` to test, so
+  no image left the test set. The 7 pairs are saved as lesion groups in
+  `review/lesion_groups.csv`, and the leakage checks also work by group.
+- **Limit of the review:** pairs below 0.9 were not reviewed. Between 0.85 and 0.9
+  there are 32 pairs from different lesions that cross sets and share all the
+  metadata (diagnosis, `dx_type`, age, sex and location).
 
 ## Project structure
 
 | File | Purpose |
 |---|---|
 | `SkinCancer.ipynb` | Exploratory analysis and experiments |
-| `SkinCancerDataset.py` | Loads and validates the metadata, and creates the stratified 70/15/15 split by lesion |
-| `SplitStorage.py` | Saves and loads the splits, checking them against the metadata |
+| `SkinCancerDataset.py` | Loads and validates the metadata, creates the stratified 70/15/15 split by lesion group, and searches for exact and near duplicates |
+| `SplitStorage.py` | Saves, loads and corrects the splits, checking them against the metadata |
 | `ImagePipeline.py` | Builds the `tf.data` datasets: loading, augmentation and preprocessing |
 | `splits/` | `image_id` and `lesion_id` of each set |
+| `review/near_duplicates.csv` | Decision (`same`, `different`, `unsure`) for each reviewed pair |
+| `review/lesion_groups.csv` | `lesion_id`s confirmed as the same lesion, with their `group_id` |
 
 ## Setup
 
@@ -93,7 +112,8 @@ dataset = SkinCancerDataset(
     image_dirs=[
         "./data/HAM10000_images_part_1",
         "./data/HAM10000_images_part_2"
-    ]
+    ],
+    lesion_groups_path="./review/lesion_groups.csv"
 )
 
 # Use the saved splits instead of creating new ones
@@ -108,6 +128,22 @@ train_ds, validation_ds, test_ds = pipeline.create_datasets(
 
 Augmentation (flips, rotation and zoom) is applied only to the training set. With the
 same seed, it produces the same images in every run.
+
+### Near-duplicate search
+
+```python
+pairs = dataset.find_near_duplicates(
+    cache_path="./data/processed/embeddings.npz"
+)
+dataset.plot_pairs(pairs[~pairs["same_lesion"]], n=20)
+```
+
+The embeddings take about 8 minutes on CPU the first time; the cache makes later
+runs take seconds. The review loop is in `SkinCancer.ipynb`. After new confirmed
+pairs, regenerate the groups with `SkinCancerDataset.build_lesion_groups` and, if
+`SplitStorage.load` reports leakage, fix it with `SplitStorage.move`.
+
+### Preprocessing
 
 EfficientNetB0 and MobileNetV3 receive pixels in the [0, 255] range because their Keras
 models include the preprocessing. Keep `include_preprocessing=True` in MobileNetV3.

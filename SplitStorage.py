@@ -137,18 +137,83 @@ class SplitStorage:
                 f"{len(metadata_pairs - saved_pairs)} missing records."
             )
 
-        # No lesion may appear in more than one split
-        splits_per_lesion = (
+        combined = (
             pd.concat(saved, names=["split"])
             .reset_index("split")
-            .groupby("lesion_id")["split"]
-            .nunique()
         )
 
-        leaked = splits_per_lesion[splits_per_lesion > 1]
+        # No lesion, and no lesion group (lesion_ids confirmed as the
+        # same lesion), may appear in more than one split
+        checks = {"lesions": combined["lesion_id"]}
 
-        if not leaked.empty:
-            raise ValueError(
-                "Data leakage detected: "
-                f"{len(leaked)} lesions appear in more than one split."
+        if "group_id" in metadata.columns:
+            checks["lesion groups"] = combined["image_id"].map(
+                metadata.set_index("image_id")["group_id"]
             )
+
+        for name, keys in checks.items():
+
+            splits_per_key = combined["split"].groupby(keys).nunique()
+            leaked = splits_per_key[splits_per_key > 1]
+
+            if not leaked.empty:
+                raise ValueError(
+                    "Data leakage detected: "
+                    f"{len(leaked)} {name} appear in more than one split: "
+                    f"{list(leaked.index)}"
+                )
+
+    # ----------------------------------
+    # 4. Move images between splits
+    # ----------------------------------
+
+    def move(self, dataset, moves):
+        """
+        Move images between the saved splits and rewrite the CSV files.
+
+        moves: {image_id: target split}, with target "train",
+        "validation" or "test". Moved rows go to the end of the target
+        file; every other row keeps its split and order. The result is
+        validated against dataset.metadata (including lesion groups)
+        before anything is written.
+
+        Returns the splits loaded into the dataset, as load() does.
+        """
+
+        saved = {
+            split: self._read_split(split) for split in self.SPLITS
+        }
+
+        for image_id, target in moves.items():
+
+            if target not in self.SPLITS:
+                raise ValueError(f"Unknown split: {target}")
+
+            sources = [
+                split for split, dataframe in saved.items()
+                if (dataframe["image_id"] == image_id).any()
+            ]
+
+            if not sources:
+                raise ValueError(f"image_id not in the splits: {image_id}")
+
+            source = sources[0]
+
+            if source == target:
+                continue
+
+            moved = saved[source]["image_id"] == image_id
+
+            saved[target] = pd.concat(
+                [saved[target], saved[source][moved]], ignore_index=True
+            )
+            saved[source] = saved[source][~moved].reset_index(drop=True)
+
+            print(f"{image_id}: {source} -> {target}")
+
+        self._validate(saved, dataset.metadata)
+
+        for split, dataframe in saved.items():
+            dataframe.to_csv(self.get_path(split), index=False)
+
+        return self.load(dataset)
