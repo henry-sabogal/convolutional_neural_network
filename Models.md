@@ -9,7 +9,7 @@ go in [README.md](README.md).
 
 | Architecture | Environment | Reason |
 |---|---|---|
-| Baseline CNN | Local (CPU, 8 cores, 7 GB RAM) | Small (390,215 parameters) |
+| Baseline CNN | Kaggle (GPU) | First run was local (about 6 min per epoch); the full run moves to Kaggle |
 | MobileNetV3 | Local (CPU, 8 cores, 7 GB RAM) | Light enough for CPU fine-tuning |
 | EfficientNetB0 | Local (CPU, 8 cores, 7 GB RAM) | Light enough for CPU fine-tuning |
 | ResNet50 | Kaggle (GPU) | Too slow to fine-tune on CPU |
@@ -27,6 +27,8 @@ Consequences of using two environments:
   the Kaggle checkpoints.
 - **Exact reproducibility differs:** CPU runs can be deterministic; GPU runs may
   keep some non-determinism. Several seeds make the comparison robust to it.
+- Moving MobileNetV3 and EfficientNetB0 to Kaggle too would make training times
+  comparable (see Open decisions).
 - On Kaggle, pass only `HAM10000_images_part_1` and `HAM10000_images_part_2`
   (the dataset also has lowercase copies, which would trigger the duplicate-image
   check). `/kaggle/input` is read-only: write outputs to `/kaggle/working/` and
@@ -35,6 +37,75 @@ Consequences of using two environments:
   (cloned from GitHub or uploaded as a private Kaggle dataset).
   `SplitStorage.load` must run without errors there, which confirms the splits
   are the same.
+
+## Next session: baseline on Kaggle
+
+The `models` branch is on GitHub and the repository is public, so Kaggle can clone it
+without a token.
+
+1. Rename the local `experiments/baseline_seed42` to `baseline_seed42_patience5`, so
+   the new run does not overwrite the first one.
+2. Create a Kaggle notebook with GPU and Internet on, and add the dataset
+   `kmader/skin-cancer-mnist-ham10000`.
+3. Run the setup cell. It must print `7018 1506 1491`:
+
+   ```python
+   !git clone -b models https://github.com/henry-sabogal/convolutional_neural_network.git /kaggle/working/repo
+   %cd /kaggle/working/repo
+
+   from pathlib import Path
+   from SkinCancerDataset import SkinCancerDataset
+   from SplitStorage import SplitStorage
+
+   metadata_path = next(Path("/kaggle/input").rglob("HAM10000_metadata.csv"))
+   data = metadata_path.parent
+
+   dataset = SkinCancerDataset(
+       metadata_path=metadata_path,
+       image_dirs=[data / "HAM10000_images_part_1", data / "HAM10000_images_part_2"],
+       lesion_groups_path="./review/lesion_groups.csv"
+   )
+   train_df, validation_df, test_df = SplitStorage("./splits").load(dataset)
+   print(len(train_df), len(validation_df), len(test_df))
+   ```
+
+4. Run the training cell with `EPOCHS = 1` and write down the time per epoch:
+
+   ```python
+   from ImagePipeline import ImagePipeline
+   from ModelBuilder import ModelBuilder
+   from Trainer import Trainer
+
+   EPOCHS = 1  # 30 for the real run
+   OUTPUT_DIR = "/kaggle/working/experiments/" + ("baseline_seed42" if EPOCHS > 1 else "check")
+
+   pipeline = ImagePipeline(architecture="baseline", batch_size=32)
+   train_ds, validation_ds, test_ds = pipeline.create_datasets(
+       train_df, validation_df, test_df
+   )
+
+   builder = ModelBuilder(seed=42)
+   model = builder.compile_model(builder.build_baseline_cnn())
+
+   trainer = Trainer(
+       model, train_ds, validation_ds,
+       output_dir=OUTPUT_DIR,
+       epochs=EPOCHS,
+       class_weight=Trainer.compute_class_weight(train_df)
+   )
+   history = trainer.training()
+   ```
+
+5. If the epoch is not clearly faster than the local 6 minutes, image loading is
+   probably the bottleneck: add the RAM cache before training larger models.
+6. Set `EPOCHS = 30` and use **Save Version → Save & Run All**, which runs on Kaggle's
+   servers with the laptop off.
+7. Download the results into `experiments/baseline_seed42` and run `Evaluator` on
+   **validation** only. Review F1 per class, the confusion matrix and `mel`
+   sensitivity. If the predictions lean towards the rare classes, try
+   `compute_class_weight(train_df, smooth=True)`.
+
+Not tested on Kaggle yet: these cells, and the TensorFlow/Keras version installed there.
 
 ## Common experimental design
 
@@ -88,7 +159,8 @@ to 16 only if memory runs out, and then use the same batch size everywhere.
 - [ ] Overfit test on ~64 images (loss close to 0)
 
 ### 2. Local baseline
-- [ ] Baseline CNN trained and evaluated on validation
+- [x] First local baseline run (patience 5, 10 epochs)
+- [ ] Baseline CNN trained on Kaggle (patience 10) and evaluated on validation
 - [ ] End-to-end MobileNetV3 run, evaluated on validation
 - [ ] Measure time per epoch and adjust the epoch budget
 - [ ] Small hyperparameter search on validation (phase 2 lr, layers to unfreeze, class weight variant); the resulting grid is applied to all models
@@ -135,6 +207,7 @@ to 16 only if memory runs out, and then use the same batch size everywhere.
 
 - [ ] Seeds per model: 1 or 3
 - [ ] MobileNetV3 Large (proposed) or Small
+- [ ] MobileNetV3 and EfficientNetB0: local, or on Kaggle like the rest (proposed)
 - [ ] Class weights only, or also focal loss as an extra comparison
 
 ## Progress log
@@ -145,3 +218,5 @@ to 16 only if memory runs out, and then use the same batch size everywhere.
 | 2026-12-29 | Baseline CNN added as a reference point. `ModelBuilder.py`, `Metrics.py` and `Trainer.py` ready for single-phase training. |
 | 2026-12-29 | `Evaluator.py` ready. |
 | 2026-12-29 | First baseline run (patience 5) stopped at epoch 10; best validation macro-F1 0.2926 at epoch 5, with training macro-F1 still rising. Patience raised to 10 for every model. |
+| 2026-12-29 | The run did not stop because of the computer: early stopping ended it, and the logs show no crash or lack of memory. Repeating it with the same seed ends at the same epoch. |
+| 2026-12-29 | `models` branch pushed to GitHub. Next: baseline on Kaggle (see Next session). |

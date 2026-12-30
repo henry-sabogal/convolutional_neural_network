@@ -11,7 +11,9 @@ capability and computational efficiency.
 
 ## Status
 
-The data preparation stage is complete. No model has been trained yet.
+The data preparation stage is complete, and the training and evaluation code for the
+baseline is ready. A first local run of the baseline reached a validation macro-F1 of
+0.293; the full run is next, on Kaggle. The steps are in [Models.md](Models.md).
 
 - [x] Exploratory analysis of the dataset
 - [x] Train / validation / test split by lesion, without leakage between sets
