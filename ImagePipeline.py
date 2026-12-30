@@ -19,7 +19,8 @@ class ImagePipeline:
         "resnet50",
         "densenet121",
         "efficientnetb0",
-        "mobilenetv3"
+        "mobilenetv3",
+        "baseline"
     }
 
     def __init__(
@@ -82,12 +83,19 @@ class ImagePipeline:
         # Input pixel values must remain in the [0, 255] range.
         return image
 
+    @staticmethod
+    def preprocess_baseline(image):
+        # CNN uses integrated preprocessing in the ModelBuilder file.
+        # Input pixel values must remain in the [0, 255] range.
+        return image
+
     def _preprocess_image(self, image):
         preprocessors = {
             "resnet50": self.preprocess_resnet50,
             "densenet121": self.preprocess_densenet121,
             "efficientnetb0": self.preprocess_efficientnetb0,
-            "mobilenetv3": self.preprocess_mobilenetv3
+            "mobilenetv3": self.preprocess_mobilenetv3,
+            "baseline": self.preprocess_baseline
         }
 
         return preprocessors[self.architecture](image)

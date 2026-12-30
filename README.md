@@ -20,6 +20,7 @@ The data preparation stage is complete. No model has been trained yet.
 - [x] Search for exact duplicate images
 - [x] Search for near-duplicate images across different lesions, with manual review
 - [x] Splits corrected so that confirmed duplicates do not cross sets
+- [ ] Training of the baseline CNN (trained from scratch)
 - [ ] Training of ResNet50, DenseNet121, EfficientNetB0 and MobileNetV3
 - [ ] Evaluation and comparison of the models
 
@@ -72,10 +73,15 @@ A lesion group is a lesion, or several `lesion_id`s confirmed as the same lesion
 
 | File | Purpose |
 |---|---|
+| `Models.md` | Work plan and progress for training and comparing the models |
 | `SkinCancer.ipynb` | Exploratory analysis and experiments |
 | `SkinCancerDataset.py` | Loads and validates the metadata, creates the stratified 70/15/15 split by lesion group, and searches for exact and near duplicates |
 | `SplitStorage.py` | Saves, loads and corrects the splits, checking them against the metadata |
 | `ImagePipeline.py` | Builds the `tf.data` datasets: loading, augmentation and preprocessing |
+| `ModelBuilder.py` | Builds and compiles the models (for now, the baseline CNN) |
+| `Metrics.py` | Macro-F1 and balanced accuracy computed over the whole epoch |
+| `Trainer.py` | Class weights, training, early stopping, best checkpoint and history |
+| `Evaluator.py` | Classification metrics, confusion matrix and predictions of each image for one set |
 | `splits/` | `image_id` and `lesion_id` of each set |
 | `review/near_duplicates.csv` | Decision (`same`, `different`, `unsure`) for each reviewed pair |
 | `review/lesion_groups.csv` | `lesion_id`s confirmed as the same lesion, with their `group_id` |
@@ -119,7 +125,7 @@ dataset = SkinCancerDataset(
 # Use the saved splits instead of creating new ones
 train_df, validation_df, test_df = SplitStorage("./splits").load(dataset)
 
-# resnet50, densenet121, efficientnetb0 or mobilenetv3
+# baseline, resnet50, densenet121, efficientnetb0 or mobilenetv3
 pipeline = ImagePipeline(architecture="resnet50", batch_size=32)
 train_ds, validation_ds, test_ds = pipeline.create_datasets(
     train_df, validation_df, test_df
@@ -128,6 +134,51 @@ train_ds, validation_ds, test_ds = pipeline.create_datasets(
 
 Augmentation (flips, rotation and zoom) is applied only to the training set. With the
 same seed, it produces the same images in every run.
+
+### Training the baseline
+
+The baseline is a small CNN (four convolutional blocks, 390,215 parameters) trained
+from scratch. It is the reference point that shows what transfer learning adds.
+
+```python
+from ModelBuilder import ModelBuilder
+from Trainer import Trainer
+
+pipeline = ImagePipeline(architecture="baseline", batch_size=32)
+train_ds, validation_ds, test_ds = pipeline.create_datasets(
+    train_df, validation_df, test_df
+)
+
+builder = ModelBuilder(seed=42)
+model = builder.compile_model(builder.build_baseline_cnn())
+
+trainer = Trainer(
+    model, train_ds, validation_ds,
+    output_dir="./experiments/baseline_seed42",
+    class_weight=Trainer.compute_class_weight(train_df)
+)
+history = trainer.training()
+```
+
+`best.keras` (best validation macro-F1) and `history.csv` are saved in `output_dir`.
+An existing checkpoint is not replaced unless `overwrite=True`. To load a checkpoint
+in a new session, import `Metrics` first.
+
+### Evaluation
+
+```python
+from Evaluator import Evaluator
+
+evaluator = Evaluator.from_experiment("./experiments/baseline_seed42")
+metrics = evaluator.evaluate(validation_df, validation_ds, split="validation")
+
+print(metrics["macro_f1"], metrics["mel_sensitivity"])
+print(evaluator.per_class_table(metrics))
+evaluator.plot_confusion_matrix(metrics)
+```
+
+It saves `metrics_<split>.json` and `predictions_<split>.csv` in the experiment folder.
+The test set must only be evaluated once, at the end, when all decisions are frozen.
 
 ### Near-duplicate search
 
@@ -145,5 +196,5 @@ pairs, regenerate the groups with `SkinCancerDataset.build_lesion_groups` and, i
 
 ### Preprocessing
 
-EfficientNetB0 and MobileNetV3 receive pixels in the [0, 255] range because their Keras
+The baseline, EfficientNetB0 and MobileNetV3 receive pixels in the [0, 255] range because their
 models include the preprocessing. Keep `include_preprocessing=True` in MobileNetV3.

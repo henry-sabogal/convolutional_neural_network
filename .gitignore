@@ -2,3 +2,5 @@ data/
 archive.zip
 .ipynb_checkpoints/
 __pycache__/
+models/
+experiments/**/*.keras
